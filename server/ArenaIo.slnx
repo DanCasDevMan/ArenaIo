@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ArenaIo.Server.Tests/ArenaIo.Server.Tests.csproj" />
+  <Project Path="ArenaIo.Server/ArenaIo.Server.csproj" />
+</Solution>

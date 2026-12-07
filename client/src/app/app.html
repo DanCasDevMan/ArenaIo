@@ -1,0 +1,149 @@
+<canvas
+  #canvas
+  tabindex="0"
+  [class.playing]="joined()"
+  (pointermove)="onPointerMove($event)"
+  (pointerdown)="onPointerDown($event)"
+  (contextmenu)="$event.preventDefault()"
+></canvas>
+
+<!-- Round clock -->
+<div class="clock" [class.hurry]="arena.phase() === 0 && arena.remaining() <= 10">
+  <span class="round">Round {{ arena.round() }}</span>
+  <span class="time">{{ arena.phase() === 0 ? timer() : 'Results' }}</span>
+</div>
+
+<!-- Live leaderboard -->
+<aside class="board panel">
+  <h3>Leaderboard</h3>
+  <ol>
+    @for (row of topRows(); track row.id) {
+      <li [class.me]="row.me">
+        <span class="rank">{{ row.rank }}</span>
+        <span class="dot" [style.background]="hsl(row.hue)"></span>
+        <span class="name">{{ row.name }}@if (row.bot) {<small> bot</small>}</span>
+        <span class="kos" title="Knockouts">{{ row.kos }}✦</span>
+        <span class="score">{{ row.score }}</span>
+      </li>
+    }
+  </ol>
+  <div class="online">{{ arena.playersOnline() }} pilot{{ arena.playersOnline() === 1 ? '' : 's' }} online</div>
+</aside>
+
+<!-- Kill feed -->
+<div class="feed">
+  @for (line of feed(); track line.key) {
+    <div class="line" [class.mine]="line.mine">
+      <b [style.color]="hsl(line.killerHue, 72)">{{ line.killer }}</b>
+      <span class="ko">knocked out</span>
+      <b [style.color]="hsl(line.victimHue, 72)">{{ line.victim }}</b>
+    </div>
+  }
+</div>
+
+<!-- Your stats -->
+@if (joined() && hud(); as h) {
+  <div class="hud">
+    <div class="stat"><span>Mass</span><b>{{ h.mass }}</b></div>
+    <div class="surge" [class.ready]="h.surge >= 1">
+      <div class="fill" [style.width.%]="h.surge * 100"></div>
+      <span>{{ h.surge >= 1 ? 'SURGE READY · Space / Click' : 'Surge charging' }}</span>
+    </div>
+    <div class="stat"><span>KOs</span><b>{{ h.kos }}</b></div>
+    <div class="stat"><span>Score</span><b>{{ h.score }}</b></div>
+    @if (myRank(); as rank) {
+      <div class="stat"><span>Rank</span><b>#{{ rank }}</b></div>
+    }
+  </div>
+
+  @if (h.out && arena.phase() === 0) {
+    <div class="center-card knocked">
+      <h2>Knocked out!</h2>
+      @if (killedBy(); as who) {
+        <p>by <b>{{ who }}</b></p>
+      }
+      <p class="respawn">Respawning in {{ h.respawn.toFixed(1) }}s</p>
+    </div>
+  }
+}
+
+<!-- Title / join -->
+@if (!joined()) {
+  <div class="center-card join panel">
+    <h1>ARENA<span>.io</span></h1>
+    <p class="tag">Glow. Grow. Knock them out.</p>
+    <form (ngSubmit)="join()">
+      <input
+        name="name"
+        [(ngModel)]="name"
+        maxlength="16"
+        placeholder="Your pilot name"
+        autocomplete="off"
+        autofocus
+      />
+      <button type="submit" [disabled]="joining() || arena.status() !== 'online'">
+        {{ arena.status() === 'online' ? (joining() ? 'Launching…' : 'Launch') : 'Connecting…' }}
+      </button>
+    </form>
+    @if (joinError(); as err) {
+      <p class="error">{{ err }}</p>
+    }
+    <ul class="how">
+      <li><b>Steer</b> with the mouse (or WASD / arrows).</li>
+      <li><b>Collect</b> sparks and gold cores to grow.</li>
+      <li><b>Engulf</b> crafts 20% smaller than you.</li>
+      <li><b>Surge</b> (click / Space) to strike harder: a surge knocks out anything up to 25% <i>bigger</i>, or chips shards off giants.</li>
+      <li>Rounds last 3 minutes. Score = peak mass + 50 per knockout.</li>
+    </ul>
+    @if (arena.best().length) {
+      <div class="best">
+        <h3>Today's best</h3>
+        <ol>
+          @for (b of arena.best(); track b.name; let i = $index) {
+            <li><span>{{ i + 1 }}. {{ b.name }}</span><b>{{ b.score }}</b></li>
+          }
+        </ol>
+      </div>
+    }
+  </div>
+}
+
+<!-- Results between rounds -->
+@if (arena.phase() === 1 && arena.lastRound(); as r) {
+  <div class="center-card results panel">
+    <h2>Round {{ r.round }} results</h2>
+    <table>
+      <thead>
+        <tr><th></th><th>Pilot</th><th>KOs</th><th>Peak</th><th>Score</th></tr>
+      </thead>
+      <tbody>
+        @for (s of r.standings; track s.id; let i = $index) {
+          @if (i < 10 || s.id === arena.myId()) {
+          <tr [class.me]="s.id === arena.myId()" [class.podium]="i < 3">
+            <td>{{ i === 0 ? '🏆' : i + 1 }}</td>
+            <td><span class="dot" [style.background]="hsl(s.hue)"></span>{{ s.name }}@if (s.isBot) {<small> bot</small>}</td>
+            <td>{{ s.kos }}</td>
+            <td>{{ s.peakMass }}</td>
+            <td><b>{{ s.score }}</b></td>
+          </tr>
+          }
+        }
+      </tbody>
+    </table>
+    @if (r.best.length) {
+      <div class="best">
+        <h3>Today's best</h3>
+        <ol>
+          @for (b of r.best.slice(0, 5); track b.name; let i = $index) {
+            <li><span>{{ i + 1 }}. {{ b.name }}</span><b>{{ b.score }}</b></li>
+          }
+        </ol>
+      </div>
+    }
+    <p class="next">Next round in {{ arena.remaining().toFixed(0) }}s</p>
+  </div>
+}
+
+@if (arena.status() === 'reconnecting' || arena.status() === 'offline') {
+  <div class="conn">{{ arena.status() === 'offline' ? 'Disconnected — retrying…' : 'Reconnecting…' }}</div>
+}
