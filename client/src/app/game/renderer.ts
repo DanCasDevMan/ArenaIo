@@ -118,28 +118,6 @@ export class Renderer {
       this.rings.push({ x, y, r: 10, grow: 260, life: 0.35, max: 0.35, hue: 0 });
       if (a === myId) this.texts.push({ x, y, text: `-${Math.round(size)}`, life: 0.9, hue });
       if (a === myId || b === myId) this.shake = Math.max(this.shake, 7);
-    } else if (kind === EventKind.tailCut) {
-      const tail = this.tails.get(b);
-      if (tail?.length) {
-        let best = -1;
-        let bestD = 90 * 90;
-        tail.forEach((p, i) => {
-          const d = (p.x - x) ** 2 + (p.y - y) ** 2;
-          if (d < bestD) {
-            bestD = d;
-            best = i;
-          }
-        });
-        if (best >= 0) tail.length = Math.max(1, best);
-      }
-      const hue = hueOf(b);
-      this.burst(x, y, hue, 26, 300, 0.6, 80);
-      this.rings.push({ x, y, r: 6, grow: 220, life: 0.35, max: 0.35, hue: 0 });
-      if (a === myId) this.texts.push({ x, y, text: 'SNIP!', life: 1, hue: 180 });
-      if (b === myId) {
-        this.texts.push({ x, y, text: `-${Math.round(size)}`, life: 1, hue });
-        this.shake = Math.max(this.shake, 8);
-      }
     } else if (kind === EventKind.core) {
       this.burst(x, y, 48, 26, 180, 0.7, 70);
       this.rings.push({ x, y, r: 8, grow: 160, life: 0.4, max: 0.4, hue: 48 });
@@ -190,7 +168,7 @@ export class Renderer {
       .sort((a, b) => a.mass - b.mass);
     for (const c of visible) this.massOf(c);
     this.updateTails(crafts);
-    for (const c of visible) this.drawTail(c, me);
+    for (const c of visible) this.drawTail(c);
     this.drawSucked(dt, crafts);
     for (const c of visible) this.drawCraft(c, c.me ? aimAngle : null);
     this.drawEffects(dt);
@@ -416,61 +394,49 @@ export class Renderer {
     for (const id of this.tails.keys()) if (!seen.has(id)) this.tails.delete(id);
   }
 
-  private drawTail(c: ViewCraft, me: ViewCraft | null) {
+  /** A snake-like body: overlapping glowing segments, tapering toward the end. */
+  private drawTail(c: ViewCraft) {
     const t = this.tails.get(c.id);
     if (!t || t.length < 2) return;
     const ctx = this.ctx;
     const mass = this.smoothMass.get(c.id) ?? c.mass;
     const hw = tailHalfWidth(mass);
     const shielded = !!(c.flags & Flag.shield);
-    // Is this tail a threat to me? Then make it loud; if I could plough through it, keep it quiet.
-    const harmless =
-      shielded || (!c.me && me !== null && !(me.flags & Flag.out) && me.mass >= c.mass * Rules.tailPlowRatio);
     const n = t.length;
 
+    // Glow underneath
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.globalCompositeOperation = 'lighter';
-
-    // Soft glow under the whole tail
-    ctx.strokeStyle = `hsla(${c.hue}, 100%, 60%, ${harmless ? 0.08 : 0.18})`;
-    ctx.lineWidth = hw * 2 + 14;
+    ctx.strokeStyle = `hsla(${c.hue}, 100%, 60%, ${shielded ? 0.06 : 0.14})`;
+    ctx.lineWidth = hw * 2 + 18;
     ctx.beginPath();
     ctx.moveTo(c.x, c.y);
     for (const p of t) ctx.lineTo(p.x, p.y);
     ctx.stroke();
-
-    // Tapering body, brightest near the head: a few overlapping strokes of the same path,
-    // each covering less of the tail and drawn wider, so the ribbon narrows without beading.
-    ctx.globalCompositeOperation = 'source-over';
-    const bands = 4;
-    for (let b = 0; b < bands; b++) {
-      const upto = Math.max(2, Math.ceil((n * (bands - b)) / bands));
-      const k = b / (bands - 1);
-      ctx.strokeStyle = `hsla(${c.hue}, 100%, ${harmless ? 40 + 10 * k : 52 + 14 * k}%, ${harmless ? 0.35 : 0.9})`;
-      ctx.lineWidth = hw * 2 * (0.45 + 0.55 * k);
-      ctx.beginPath();
-      ctx.moveTo(c.x, c.y);
-      for (let i = 0; i < upto; i++) ctx.lineTo(t[i].x, t[i].y);
-      ctx.stroke();
-    }
     ctx.restore();
 
-    if (!harmless && !c.me) {
-      // A bright hot core line so tails that can knock you out read at a glance
-      ctx.save();
-      ctx.strokeStyle = `hsla(${c.hue}, 100%, 92%, 0.75)`;
-      ctx.lineWidth = Math.max(1.5, hw * 0.35);
-      ctx.lineCap = 'round';
-      ctx.setLineDash([10, 8]);
-      ctx.lineDashOffset = -this.time * 60;
+    // Segments from the tip toward the head, so nearer ones overlap farther ones.
+    ctx.save();
+    if (shielded) ctx.globalAlpha = 0.4;
+    const step = Math.max(1, Math.round((hw * 1.1) / Rules.tailSpacing));
+    const headR = radius(mass) * 0.9;
+    for (let i = n - 1; i >= 0; i -= step) {
+      const p = t[i];
+      if ((p.x - c.x) ** 2 + (p.y - c.y) ** 2 < headR * headR) continue;
+      const k = i / Math.max(1, n - 1); // 0 near the head, 1 at the tip
+      const r = hw * (1 - 0.45 * k);
+      const stripe = Math.floor(i / step) % 2 === 0;
+      const g = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, r * 0.1, p.x, p.y, r);
+      g.addColorStop(0, `hsl(${c.hue}, 95%, ${stripe ? 74 : 66}%)`);
+      g.addColorStop(1, `hsl(${c.hue}, 85%, ${stripe ? 42 : 36}%)`);
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(t[0].x, t[0].y);
-      for (const p of t) ctx.lineTo(p.x, p.y);
-      ctx.stroke();
-      ctx.restore();
+      ctx.arc(p.x, p.y, r, 0, TAU);
+      ctx.fill();
     }
+    ctx.restore();
   }
 
   /** Mass eases toward the real value so growth swells instead of jumping. */

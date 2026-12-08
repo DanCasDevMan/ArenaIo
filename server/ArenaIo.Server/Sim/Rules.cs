@@ -42,18 +42,17 @@ public static class Rules
     public const int KoPoints = 50;
 
     // Size pull: big crafts tug at nearby crafts they could swallow, and reach further for pickups.
-    public const double PullRange = 140; // beyond touching
-    public const double PullAccel = 260; // px/s² at contact, fading to 0 at PullRange
+    public const double PullRange = 100; // beyond touching
+    public const double PullAccel = 150; // px/s² at contact, fading to 0 at PullRange
     public static double Magnet(double mass) => 6 + Radius(mass) * 0.15;
 
-    // Comet tail: every craft drags a tail that knocks out whoever touches it (any size).
+    // Comet body: every craft drags a snake-like body. Any head that touches another craft's body
+    // is knocked out, whatever its size, so even a small craft can coil around a giant.
     // Mirrored in client/src/app/sim/physics.ts.
     public const double TailSpacing = 20;
-    public const int MaxTailPoints = 30;
-    public const double TailCutLoss = 0.08; // of the owner's mass, dropped when its tail is cut
-    public const double TailPlowRatio = AbsorbRatio; // anyone big enough to eat the owner ploughs through its tail
-    public static double TailLength(double mass) => Math.Min(120 + 30 * Math.Sqrt(mass), TailSpacing * MaxTailPoints);
-    public static double TailHalfWidth(double mass) => 4 + Radius(mass) * 0.15;
+    public const int MaxTailPoints = 70;
+    public static double TailLength(double mass) => Math.Min(400 + 60 * Math.Sqrt(mass), TailSpacing * MaxTailPoints);
+    public static double TailHalfWidth(double mass) => Radius(mass) * 0.75;
 
     // Rounds
     public const double RoundSeconds = 180;

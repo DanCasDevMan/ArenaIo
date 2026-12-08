@@ -60,7 +60,7 @@ export interface Snapshot {
 
 export const Flag = { surging: 1, out: 2, shield: 4, bot: 8 } as const;
 export const PelletKind = { mote: 0, core: 1, shard: 2 } as const;
-export const EventKind = { knockout: 0, ram: 1, core: 2, tailCut: 3 } as const;
+export const EventKind = { knockout: 0, ram: 1, core: 2 } as const;
 
 export const C = {
   id: 0, x: 1, y: 2, vx: 3, vy: 4, mass: 5, flags: 6, score: 7, kos: 8, seq: 9, dashTime: 10, dashCd: 11, respawn: 12,

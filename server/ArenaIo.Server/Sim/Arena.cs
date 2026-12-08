@@ -370,10 +370,7 @@ public sealed class Arena
         }
     }
 
-    /// <summary>
-    /// Touching another craft's tail knocks you out, unless you are big enough to eat its owner (you
-    /// plough through and shorten it) or you surge through it (you cut it and the owner drops shards).
-    /// </summary>
+    /// <summary>A head touching another craft's body is knocked out, whatever the sizes; the body's owner gets the credit.</summary>
     private void TailHits()
     {
         foreach (var hitter in _crafts.Values)
@@ -382,38 +379,23 @@ public sealed class Arena
             foreach (var owner in _crafts.Values)
             {
                 if (owner == hitter || !owner.Alive || owner.Shield > 0 || owner.Tail.Count < 2) continue;
-                var hw = Rules.TailHalfWidth(owner.Mass);
-                var reach = hitter.Radius + hw;
-                // Cheap reject: the whole tail lies within its length of the owner's head.
+                var reach = hitter.Radius + Rules.TailHalfWidth(owner.Mass);
+                // Cheap reject: the whole body lies within its length of the owner's head.
                 var far = Rules.TailLength(owner.Mass) + reach + owner.Radius;
                 if (Math.Abs(hitter.X - owner.X) > far || Math.Abs(hitter.Y - owner.Y) > far) continue;
-
-                var index = FirstTailHit(owner, hitter.X, hitter.Y, reach);
-                if (index < 0) continue;
-                if (hitter.Surging)
-                {
-                    CutTail(owner, index, hitter);
-                }
-                else if (hitter.Mass >= owner.Mass * Rules.TailPlowRatio)
-                {
-                    // Ploughing through only shortens the tail; it costs the owner no mass.
-                    owner.Tail.RemoveRange(index + 1, owner.Tail.Count - index - 1);
-                }
-                else
-                {
-                    Knockout(owner, hitter);
-                    break;
-                }
+                if (FirstTailHit(owner, hitter.X, hitter.Y, reach) < 0) continue;
+                Knockout(owner, hitter);
+                break;
             }
         }
     }
 
     /// <summary>Index of the first tail segment (from the head end) within reach of a point, or -1.
-    /// The stretch still under the owner's own body doesn't count.</summary>
+    /// The stretch right behind the owner's head doesn't count, so head-on bumps stay head-on.</summary>
     public static int FirstTailHit(Craft owner, double x, double y, double reach)
     {
         var tail = owner.Tail;
-        var bodySq = owner.Radius * owner.Radius;
+        var bodySq = Sq(owner.Radius * 1.2);
         for (var i = 0; i < tail.Count - 1; i++)
         {
             var (ax, ay) = tail[i];
@@ -422,26 +404,6 @@ public sealed class Arena
             if (SegmentDistSq(x, y, ax, ay, bx, by) < reach * reach) return i;
         }
         return -1;
-    }
-
-    private void CutTail(Craft owner, int index, Craft cutter)
-    {
-        // The surge carries on through (it may cut more than one tail), and the hit segment goes
-        // with the cut, so the cutter isn't caught on the stub.
-        if (owner.RamImmunity > 0) return; // just cut: give the tail a moment before it can be cut again
-        owner.RamImmunity = Rules.RamImmunity;
-        var cutFrom = Math.Max(1, index);
-        var lostPoints = owner.Tail.GetRange(cutFrom, owner.Tail.Count - cutFrom);
-        var loss = Math.Min(owner.Mass * Rules.TailCutLoss, owner.Mass - Rules.MinMass);
-        var (cx, cy) = owner.Tail[index];
-        owner.Tail.RemoveRange(cutFrom, owner.Tail.Count - cutFrom);
-        if (loss >= 1)
-        {
-            owner.Mass -= loss;
-            if (lostPoints.Count >= 2) ScatterAlong(lostPoints, loss, owner.Hue);
-            else Scatter(cx, cy, 10, loss, owner.Hue);
-        }
-        _events.Add(new GameEvent(EventKind.TailCut, cutter.Id, owner.Id, cx, cy, loss));
     }
 
     private void ScatterAlong(List<(double X, double Y)> points, double mass, int hue)

@@ -234,6 +234,32 @@ small {
   }
 }
 
+.leave {
+  position: absolute;
+  bottom: 22px;
+  right: 18px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e8ecff;
+  background: rgba(10, 14, 34, 0.75);
+  border: 1px solid rgba(140, 150, 255, 0.3);
+  border-radius: 10px;
+  cursor: pointer;
+  &:hover {
+    background: rgba(255, 90, 130, 0.25);
+    border-color: rgba(255, 90, 130, 0.6);
+  }
+  kbd {
+    margin-left: 6px;
+    padding: 1px 5px;
+    font-size: 10px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+}
+
 .center-card {
   position: absolute;
   top: 50%;

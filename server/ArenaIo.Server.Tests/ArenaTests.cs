@@ -306,36 +306,42 @@ public class CometTailTests
     }
 
     [Fact]
-    public void A_surge_cuts_a_tail_instead()
+    public void Even_a_giant_is_knocked_out_by_a_small_crafts_body()
+    {
+        var arena = EmptyArena();
+        var small = Place(arena, "Small", 0, 0, 12);
+        LayTail(small, 300);
+        var giant = Place(arena, "Giant", -150, Rules.Radius(300) + 2, 300); // its edge just over the body
+
+        arena.Tick(Dt);
+
+        Assert.False(giant.Alive);
+        Assert.Equal(1, small.Kos);
+        Assert.True(small.Mass > 12 + 300 * Rules.KillerShare * 0.9, "the small craft takes the giant's mass");
+    }
+
+    [Fact]
+    public void Surging_into_a_body_does_not_save_you()
     {
         var arena = EmptyArena();
         var owner = Place(arena, "Owner", 0, 0, 40);
         LayTail(owner, 300);
-        var cutter = Place(arena, "Cutter", -200, 60, 20);
+        var surger = Place(arena, "Surger", -200, 60, 20);
 
-        arena.QueueInput(cutter.Id, new InputCmd(1, -Math.PI / 2, 1, Dash: true, Dt)); // surge up into the tail
+        arena.QueueInput(surger.Id, new InputCmd(1, -Math.PI / 2, 1, Dash: true, Dt));
         arena.Tick(Dt);
 
-        Assert.True(cutter.Alive);
-        Assert.True(owner.Alive);
-        Assert.True(owner.Tail[^1].X > -200, "the tail behind the cut is gone");
-        Assert.Equal(40 * (1 - Rules.TailCutLoss), owner.Mass, 3);
-        Assert.Contains(arena.Events, e => e.Kind == EventKind.TailCut && e.A == cutter.Id && e.B == owner.Id);
+        Assert.False(surger.Alive);
+        Assert.Equal(1, owner.Kos);
     }
 
     [Fact]
-    public void Crafts_big_enough_to_eat_the_owner_plough_through_its_tail()
+    public void Small_crafts_have_a_body_long_enough_to_wrap_a_bigger_one()
     {
-        var arena = EmptyArena();
-        var prey = Place(arena, "Prey", 0, 0, 20);
-        LayTail(prey, 250);
-        var hunter = Place(arena, "Hunter", -180, 0, 60);
-
-        arena.Tick(Dt);
-
-        Assert.True(hunter.Alive);
-        Assert.True(prey.Tail[^1].X > -180 + hunter.Radius, "the tail behind the hunter is gone");
-        Assert.Equal(20, prey.Mass, 6); // ploughing shortens the tail but takes no mass
+        var bigRadius = Rules.Radius(100);
+        var smallMass = 25.0;
+        var loop = 2 * Math.PI * (bigRadius + Rules.TailHalfWidth(smallMass) + Rules.Radius(smallMass));
+        Assert.True(Rules.TailLength(smallMass) > loop, $"{Rules.TailLength(smallMass)} < {loop}");
     }
 
     [Fact]

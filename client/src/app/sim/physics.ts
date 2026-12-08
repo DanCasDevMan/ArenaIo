@@ -23,14 +23,13 @@ export const Rules = {
   roundSeconds: 180,
   respawnDelay: 2.5,
   tailSpacing: 20,
-  maxTailPoints: 30,
-  tailPlowRatio: 1.2,
+  maxTailPoints: 70,
 } as const;
 
 export const tailLength = (mass: number) =>
-  Math.min(120 + 30 * Math.sqrt(mass), Rules.tailSpacing * Rules.maxTailPoints);
+  Math.min(400 + 60 * Math.sqrt(mass), Rules.tailSpacing * Rules.maxTailPoints);
 
-export const tailHalfWidth = (mass: number) => 4 + radius(mass) * 0.15;
+export const tailHalfWidth = (mass: number) => radius(mass) * 0.75;
 
 export type TailPoint = { x: number; y: number };
 

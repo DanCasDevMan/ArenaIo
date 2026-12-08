@@ -110,7 +110,6 @@ public enum EventKind
     Knockout,
     Ram,
     Core,
-    TailCut,
 }
 
 /// <summary>Something worth a flash on screen: the client turns these into particles and kill-feed lines.</summary>

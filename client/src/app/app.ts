@@ -117,6 +117,10 @@ export class App {
   private onKey(e: KeyboardEvent, down: boolean) {
     if (e.target instanceof HTMLInputElement) return;
     const k = e.key.toLowerCase();
+    if (k === 'escape' && down && this.joined()) {
+      void this.leave();
+      return;
+    }
     if (k === ' ' && down && this.joined()) {
       this.arena.surge();
       e.preventDefault();

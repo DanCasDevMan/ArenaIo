@@ -119,7 +119,6 @@ public sealed class BotBrain
         foreach (var o in arena.Crafts)
         {
             if (o == me || !o.Alive || o.Shield > 0) continue;
-            if (o.Mass >= me.Mass * Rules.TailPlowRatio) continue; // it would plough straight through
             var speed = Math.Sqrt(o.Vx * o.Vx + o.Vy * o.Vy);
             if (speed < 80) continue;
             var d = Dist(me, o);
@@ -158,7 +157,6 @@ public sealed class BotBrain
         foreach (var o in arena.Crafts)
         {
             if (o == me || !o.Alive || o.Shield > 0 || o.Tail.Count < 2) continue;
-            if (me.Mass >= o.Mass * Rules.TailPlowRatio) continue; // harmless to us
             var reach = me.Radius * 0.8 + Rules.TailHalfWidth(o.Mass) + 10;
             if (Arena.FirstTailHit(o, x, y, reach) >= 0) return true;
         }

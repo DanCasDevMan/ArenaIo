@@ -55,6 +55,7 @@
       <div class="stat"><span>Rank</span><b>#{{ rank }}</b></div>
     }
   </div>
+  <button type="button" class="leave" (click)="leave()" title="Leave the arena (Esc)">Leave <kbd>Esc</kbd></button>
 
   @if (h.out && arena.phase() === 0) {
     <div class="center-card knocked">
@@ -91,9 +92,9 @@
     <ul class="how">
       <li><b>Steer</b> with the mouse (or WASD / arrows).</li>
       <li><b>Collect</b> sparks and gold cores to grow.</li>
-      <li><b>Engulf</b> crafts 20% smaller than you. Big crafts pull small ones in.</li>
-      <li><b>Comet tail:</b> anyone who hits your tail is knocked out, unless they're big enough to eat you (they plough through it). Race ahead of rivals and cut across their path.</li>
-      <li><b>Surge</b> (click / Space): knocks out crafts up to 25% <i>bigger</i>, and slices through tails instead of dying on them.</li>
+      <li><b>Engulf</b> crafts 20% smaller than you, head to head.</li>
+      <li><b>Your body is a weapon:</b> any head that touches it is knocked out, however big. Cut across rivals or coil around them.</li>
+      <li><b>Surge</b> (click / Space): a burst of speed. Head-on it knocks out crafts up to 25% <i>bigger</i>.</li>
       <li>Rounds last 3 minutes. Score = peak mass + 50 per knockout.</li>
     </ul>
     @if (arena.best().length) {
