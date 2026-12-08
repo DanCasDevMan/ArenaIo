@@ -84,6 +84,8 @@ humans, prediction matching the server, and today's best.
 
 ## Deploy
 
+Live: https://arena-io-644i.onrender.com (code: https://github.com/DanCasDevMan/ArenaIo)
+
 One container serves both the Angular build (as static files) and the game server.
 
 ```powershell
