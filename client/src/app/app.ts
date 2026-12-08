@@ -173,6 +173,8 @@ export class App {
       if (e[0] === EventKind.knockout) this.pushFeed(e[1], e[2]);
     }
 
+    for (const p of this.arena.takeEaten(EVENT_DELAY_MS)) renderer.pickupEaten(p, crafts);
+
     renderer.draw(dtMs / 1000, crafts, this.arena.pellets, me, me ? this.aimAngle : null);
 
     if (now - this.lastHud > 100) {

@@ -79,6 +79,7 @@ export class ArenaService {
   /** local ms minus tick * TICK_MS: maps server ticks onto the local clock. */
   private tickOffset: number | null = null;
   readonly events: { e: EventTuple; at: number }[] = [];
+  private readonly dying: { id: number; at: number }[] = [];
 
   // --- prediction
   private seq = 0;
@@ -188,8 +189,12 @@ export class ArenaService {
     if (this.tickOffset === null || Math.abs(offset - this.tickOffset) > 1000) this.tickOffset = offset;
     else this.tickOffset = offset < this.tickOffset ? offset : this.tickOffset + (offset - this.tickOffset) * 0.02;
 
-    if (s.pr) this.pellets.clear();
-    for (const id of s.pd) this.pellets.delete(id);
+    if (s.pr) {
+      this.pellets.clear();
+      this.dying.length = 0;
+    }
+    // Keep collected pickups on screen until the interpolated world catches up with the collector.
+    for (const id of s.pd) this.dying.push({ id, at: now });
     for (const p of s.pa) this.addPellet(p, s.pr ? 0 : now);
     for (const e of s.ev) this.events.push({ e, at: now });
 
@@ -365,6 +370,21 @@ export class ArenaService {
       .sort((x, y) => y.score - x.score || y.kos - x.kos);
     rows.forEach((r, i) => (r.rank = i + 1));
     this.board.set(rows);
+  }
+
+  /** Pickups collected long enough ago that the drawn world has reached them; removes them. */
+  takeEaten(delayMs: number): Pellet[] {
+    const now = performance.now();
+    const out: Pellet[] = [];
+    while (this.dying.length && now - this.dying[0].at >= delayMs) {
+      const { id } = this.dying.shift()!;
+      const p = this.pellets.get(id);
+      if (p) {
+        this.pellets.delete(id);
+        out.push(p);
+      }
+    }
+    return out;
   }
 
   /** Server tick estimate for the moment being rendered (for effects timed to snapshots). */

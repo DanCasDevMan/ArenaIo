@@ -15,10 +15,10 @@ public static class Rules
     public const double StartMass = 10;
     public const double MinMass = 10;
     public const double BaseSpeed = 330;
-    public const double SpeedFalloff = 0.2;
+    public const double SpeedFalloff = 0.1; // mass 100 is ~20% slower than a fresh craft
     public const double Steering = 6; // how quickly velocity turns toward the wanted velocity, per second
     public const double DecayStart = 200; // above this mass a craft slowly bleeds mass
-    public const double DecayRate = 0.004; // per second, of the mass above DecayStart
+    public const double DecayRate = 0.01; // per second, of the mass above DecayStart
 
     // Dash ("Surge")
     public const double DashSpeedFactor = 2.7;
@@ -30,7 +30,7 @@ public static class Rules
 
     // Combat
     public const double AbsorbRatio = 1.2; // need this many times the target's mass to absorb it
-    public const double EngulfDepth = 0.3; // fraction of the victim's radius that may still poke out
+    public const double EngulfDepth = 0; // swallowed once its centre is under you
     public const double KillerShare = 0.6; // of the victim's mass, to the killer
     public const double SpillShare = 0.25; // of the victim's mass, scattered as shards
     public const double RamSpill = 0.12; // of the target's mass, knocked loose by a surge that can't absorb
@@ -40,6 +40,20 @@ public static class Rules
     public const double RespawnDelay = 2.5;
     public const double SpawnShield = 2.0;
     public const int KoPoints = 50;
+
+    // Size pull: big crafts tug at nearby crafts they could swallow, and reach further for pickups.
+    public const double PullRange = 140; // beyond touching
+    public const double PullAccel = 260; // px/s² at contact, fading to 0 at PullRange
+    public static double Magnet(double mass) => 6 + Radius(mass) * 0.15;
+
+    // Comet tail: every craft drags a tail that knocks out whoever touches it (any size).
+    // Mirrored in client/src/app/sim/physics.ts.
+    public const double TailSpacing = 20;
+    public const int MaxTailPoints = 30;
+    public const double TailCutLoss = 0.08; // of the owner's mass, dropped when its tail is cut
+    public const double TailPlowRatio = AbsorbRatio; // anyone big enough to eat the owner ploughs through its tail
+    public static double TailLength(double mass) => Math.Min(120 + 30 * Math.Sqrt(mass), TailSpacing * MaxTailPoints);
+    public static double TailHalfWidth(double mass) => 4 + Radius(mass) * 0.15;
 
     // Rounds
     public const double RoundSeconds = 180;

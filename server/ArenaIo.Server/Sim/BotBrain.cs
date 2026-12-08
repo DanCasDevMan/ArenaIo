@@ -52,7 +52,9 @@ public sealed class BotBrain
 
             var dangerous = Rules.Outweighs(o.Mass, false, me.Mass)
                 || (o.DashCooldown <= 0 && Rules.Outweighs(o.Mass, true, me.Mass) && d < 180);
-            if (dangerous && me.Shield <= 0 && d < 260 + o.Radius && d < threatDist)
+            // Bots notice threats late (and the timid ones a bit earlier), so they can be caught.
+            var noticeAt = 90 + 120 * (1 - _aggression) + o.Radius * 0.5;
+            if (dangerous && me.Shield <= 0 && d < noticeAt && d < threatDist)
             {
                 threat = o;
                 threatDist = d;
@@ -70,7 +72,7 @@ public sealed class BotBrain
         if (threat is not null)
         {
             var away = Math.Atan2(me.Y - threat.Y, me.X - threat.X);
-            _angle = away + (_rng.NextDouble() - 0.5) * 0.6;
+            _angle = away + (_rng.NextDouble() - 0.5) * 1.1;
             _throttle = 1;
             if (canSurge && threatDist < 60 && _rng.NextDouble() < 0.5 + _aggression * 0.3) _dashQueued = true;
         }
@@ -87,10 +89,17 @@ public sealed class BotBrain
             if (canSurge && gap < 70 + 60 * _aggression && (needsSurge || _rng.NextDouble() < _aggression * 0.4))
                 _dashQueued = true;
         }
+        else if (Cutoff(me, arena) is { } cut)
+        {
+            _angle = cut;
+            _throttle = 1;
+        }
         else
         {
             Graze(me, arena);
         }
+
+        AvoidTails(me, arena);
 
         // Stay away from the rim.
         var fromCentre = Math.Sqrt(me.X * me.X + me.Y * me.Y);
@@ -99,6 +108,61 @@ public sealed class BotBrain
             var inward = Math.Atan2(-me.Y, -me.X);
             _angle = Blend(_angle, inward, 0.6);
         }
+    }
+
+    /// <summary>Bold bots race ahead of a nearby craft so it runs into their tail.</summary>
+    private double? Cutoff(Craft me, Arena arena)
+    {
+        if (_aggression < 0.55 || me.Shield > 0) return null;
+        Craft? best = null;
+        var bestDist = 450.0;
+        foreach (var o in arena.Crafts)
+        {
+            if (o == me || !o.Alive || o.Shield > 0) continue;
+            if (o.Mass >= me.Mass * Rules.TailPlowRatio) continue; // it would plough straight through
+            var speed = Math.Sqrt(o.Vx * o.Vx + o.Vy * o.Vy);
+            if (speed < 80) continue;
+            var d = Dist(me, o);
+            if (d < bestDist) { best = o; bestDist = d; }
+        }
+        if (best is null) return null;
+        // Aim well ahead of it, offset to the side we're already on, so our tail ends up across its path.
+        var lead = 0.9;
+        var tx = best.X + best.Vx * lead;
+        var ty = best.Y + best.Vy * lead;
+        return Math.Atan2(ty - me.Y, tx - me.X);
+    }
+
+    /// <summary>Look a little ahead; if a foreign tail is there, veer to whichever side is clear.</summary>
+    private void AvoidTails(Craft me, Arena arena)
+    {
+        if (me.Surging) return;
+        var look = me.Radius + 70;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var angle = _angle + (attempt == 0 ? 0 : (attempt % 2 == 1 ? 1 : -1) * ((attempt + 1) / 2) * 0.7);
+            var px = me.X + Math.Cos(angle) * look;
+            var py = me.Y + Math.Sin(angle) * look;
+            if (!TailNear(me, arena, px, py))
+            {
+                _angle = angle;
+                return;
+            }
+        }
+        // Boxed in: surge through if we can.
+        if (me.DashCooldown <= 0) _dashQueued = true;
+    }
+
+    private static bool TailNear(Craft me, Arena arena, double x, double y)
+    {
+        foreach (var o in arena.Crafts)
+        {
+            if (o == me || !o.Alive || o.Shield > 0 || o.Tail.Count < 2) continue;
+            if (me.Mass >= o.Mass * Rules.TailPlowRatio) continue; // harmless to us
+            var reach = me.Radius * 0.8 + Rules.TailHalfWidth(o.Mass) + 10;
+            if (Arena.FirstTailHit(o, x, y, reach) >= 0) return true;
+        }
+        return false;
     }
 
     private void Graze(Craft me, Arena arena)

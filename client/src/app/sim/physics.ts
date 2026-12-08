@@ -9,7 +9,7 @@ export const Rules = {
   startMass: 10,
   minMass: 10,
   baseSpeed: 330,
-  speedFalloff: 0.2,
+  speedFalloff: 0.1,
   steering: 6,
   dashSpeedFactor: 2.7,
   dashTime: 0.28,
@@ -22,7 +22,48 @@ export const Rules = {
   coreRadius: 14,
   roundSeconds: 180,
   respawnDelay: 2.5,
+  tailSpacing: 20,
+  maxTailPoints: 30,
+  tailPlowRatio: 1.2,
 } as const;
+
+export const tailLength = (mass: number) =>
+  Math.min(120 + 30 * Math.sqrt(mass), Rules.tailSpacing * Rules.maxTailPoints);
+
+export const tailHalfWidth = (mass: number) => 4 + radius(mass) * 0.15;
+
+export type TailPoint = { x: number; y: number };
+
+/** Same sampling as Craft.UpdateTail on the server: newest point first. */
+export function updateTail(tail: TailPoint[], x: number, y: number, mass: number): void {
+  if (!tail.length) {
+    tail.push({ x, y });
+    return;
+  }
+  const h = tail[0];
+  const dx = x - h.x;
+  const dy = y - h.y;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  if (d > 400) {
+    tail.length = 0;
+    tail.push({ x, y });
+    return;
+  }
+  const steps = Math.floor(d / Rules.tailSpacing);
+  for (let k = 1; k <= steps; k++) {
+    const t = (k * Rules.tailSpacing) / d;
+    tail.unshift({ x: h.x + dx * t, y: h.y + dy * t });
+  }
+  const max = tailLength(mass);
+  let length = 0;
+  for (let i = 1; i < tail.length; i++) {
+    length += Math.hypot(tail[i].x - tail[i - 1].x, tail[i].y - tail[i - 1].y);
+    if (length > max || i >= Rules.maxTailPoints) {
+      tail.length = i;
+      break;
+    }
+  }
+}
 
 export const radius = (mass: number) => 4 + 5 * Math.sqrt(mass);
 

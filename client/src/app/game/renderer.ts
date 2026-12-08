@@ -1,6 +1,6 @@
 import { Pellet, ViewCraft } from '../net/arena.service';
 import { EventKind, EventTuple, Flag, PelletKind } from '../net/protocol';
-import { radius, Rules } from '../sim/physics';
+import { radius, Rules, TailPoint, tailHalfWidth, updateTail } from '../sim/physics';
 
 interface Particle {
   x: number;
@@ -51,7 +51,8 @@ export class Renderer {
   private readonly particles: Particle[] = [];
   private readonly rings: Ring[] = [];
   private readonly texts: FloatText[] = [];
-  private readonly trails = new Map<number, { x: number; y: number }[]>();
+  private readonly tails = new Map<number, TailPoint[]>();
+  private readonly sucked: { x: number; y: number; hue: number; core: boolean; t: number; to: number }[] = [];
   private readonly glow = new Map<number, HTMLCanvasElement>();
   private readonly stars: Star[] = [];
   private readonly smoothMass = new Map<number, number>();
@@ -117,6 +118,28 @@ export class Renderer {
       this.rings.push({ x, y, r: 10, grow: 260, life: 0.35, max: 0.35, hue: 0 });
       if (a === myId) this.texts.push({ x, y, text: `-${Math.round(size)}`, life: 0.9, hue });
       if (a === myId || b === myId) this.shake = Math.max(this.shake, 7);
+    } else if (kind === EventKind.tailCut) {
+      const tail = this.tails.get(b);
+      if (tail?.length) {
+        let best = -1;
+        let bestD = 90 * 90;
+        tail.forEach((p, i) => {
+          const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        });
+        if (best >= 0) tail.length = Math.max(1, best);
+      }
+      const hue = hueOf(b);
+      this.burst(x, y, hue, 26, 300, 0.6, 80);
+      this.rings.push({ x, y, r: 6, grow: 220, life: 0.35, max: 0.35, hue: 0 });
+      if (a === myId) this.texts.push({ x, y, text: 'SNIP!', life: 1, hue: 180 });
+      if (b === myId) {
+        this.texts.push({ x, y, text: `-${Math.round(size)}`, life: 1, hue });
+        this.shake = Math.max(this.shake, 8);
+      }
     } else if (kind === EventKind.core) {
       this.burst(x, y, 48, 26, 180, 0.7, 70);
       this.rings.push({ x, y, r: 8, grow: 160, life: 0.4, max: 0.4, hue: 48 });
@@ -161,13 +184,14 @@ export class Renderer {
     };
     this.drawArena(view, z);
     this.drawPellets(pellets, view);
-    this.updateTrails(crafts);
 
     const visible = crafts
       .filter((c) => !(c.flags & Flag.out))
       .sort((a, b) => a.mass - b.mass);
     for (const c of visible) this.massOf(c);
-    for (const c of visible) this.drawTrail(c);
+    this.updateTails(crafts);
+    for (const c of visible) this.drawTail(c, me);
+    this.drawSucked(dt, crafts);
     for (const c of visible) this.drawCraft(c, c.me ? aimAngle : null);
     this.drawEffects(dt);
     for (const c of visible) this.drawLabel(c, z);
@@ -179,6 +203,44 @@ export class Renderer {
       this.flash = Math.max(0, this.flash - dt);
     }
     this.drawMinimap(crafts, pellets, me, width, height);
+  }
+
+  /** A pickup was collected: fly it into whoever is closest, so the magnet reach reads on screen. */
+  pickupEaten(p: Pellet, crafts: ViewCraft[]) {
+    let best: ViewCraft | null = null;
+    let bestD = 300 * 300;
+    for (const c of crafts) {
+      if (c.flags & Flag.out) continue;
+      const d = (c.x - p.x) ** 2 + (c.y - p.y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (!best) return;
+    if (this.sucked.length > 200) this.sucked.shift();
+    this.sucked.push({ x: p.x, y: p.y, hue: p.hue, core: p.kind === PelletKind.core, t: 0, to: best.id });
+  }
+
+  private drawSucked(dt: number, crafts: ViewCraft[]) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = this.sucked.length - 1; i >= 0; i--) {
+      const s = this.sucked[i];
+      s.t += dt / 0.16;
+      const target = crafts.find((c) => c.id === s.to);
+      if (s.t >= 1 || !target) {
+        this.sucked.splice(i, 1);
+        continue;
+      }
+      const e = s.t * s.t;
+      const x = s.x + (target.x - s.x) * e;
+      const y = s.y + (target.y - s.y) * e;
+      const r = (s.core ? 12 : 4) * (1 - s.t * 0.7);
+      ctx.drawImage(this.glowSprite(s.core ? 48 : s.hue), x - r * 2.5, y - r * 2.5, r * 5, r * 5);
+    }
+    ctx.restore();
   }
 
   private updateCamera(dt: number, crafts: ViewCraft[], me: ViewCraft | null) {
@@ -338,40 +400,77 @@ export class Renderer {
     ctx.restore();
   }
 
-  private updateTrails(crafts: ViewCraft[]) {
+  /** Rebuild every comet tail from where its head is drawn, with the server's sampling rules. */
+  private updateTails(crafts: ViewCraft[]) {
     const seen = new Set<number>();
     for (const c of crafts) {
       seen.add(c.id);
-      let t = this.trails.get(c.id);
-      if (!t) this.trails.set(c.id, (t = []));
+      let t = this.tails.get(c.id);
+      if (!t) this.tails.set(c.id, (t = []));
       if (c.flags & Flag.out) {
         t.length = 0;
         continue;
       }
-      const last = t[t.length - 1];
-      if (last && Math.hypot(last.x - c.x, last.y - c.y) > 400) t.length = 0;
-      t.push({ x: c.x, y: c.y });
-      if (t.length > 16) t.shift();
+      updateTail(t, c.x, c.y, this.smoothMass.get(c.id) ?? c.mass);
     }
-    for (const id of this.trails.keys()) if (!seen.has(id)) this.trails.delete(id);
+    for (const id of this.tails.keys()) if (!seen.has(id)) this.tails.delete(id);
   }
 
-  private drawTrail(c: ViewCraft) {
-    const t = this.trails.get(c.id);
+  private drawTail(c: ViewCraft, me: ViewCraft | null) {
+    const t = this.tails.get(c.id);
     if (!t || t.length < 2) return;
     const ctx = this.ctx;
-    const r = radius(this.smoothMass.get(c.id) ?? c.mass);
-    const surging = c.flags & Flag.surging;
+    const mass = this.smoothMass.get(c.id) ?? c.mass;
+    const hw = tailHalfWidth(mass);
+    const shielded = !!(c.flags & Flag.shield);
+    // Is this tail a threat to me? Then make it loud; if I could plough through it, keep it quiet.
+    const harmless =
+      shielded || (!c.me && me !== null && !(me.flags & Flag.out) && me.mass >= c.mass * Rules.tailPlowRatio);
+    const n = t.length;
+
     ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < t.length - 1; i++) {
-      const k = i / t.length;
-      ctx.fillStyle = `hsla(${c.hue}, 100%, ${surging ? 75 : 60}%, ${(surging ? 0.35 : 0.16) * k})`;
+
+    // Soft glow under the whole tail
+    ctx.strokeStyle = `hsla(${c.hue}, 100%, 60%, ${harmless ? 0.08 : 0.18})`;
+    ctx.lineWidth = hw * 2 + 14;
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y);
+    for (const p of t) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+
+    // Tapering body, brightest near the head: a few overlapping strokes of the same path,
+    // each covering less of the tail and drawn wider, so the ribbon narrows without beading.
+    ctx.globalCompositeOperation = 'source-over';
+    const bands = 4;
+    for (let b = 0; b < bands; b++) {
+      const upto = Math.max(2, Math.ceil((n * (bands - b)) / bands));
+      const k = b / (bands - 1);
+      ctx.strokeStyle = `hsla(${c.hue}, 100%, ${harmless ? 40 + 10 * k : 52 + 14 * k}%, ${harmless ? 0.35 : 0.9})`;
+      ctx.lineWidth = hw * 2 * (0.45 + 0.55 * k);
       ctx.beginPath();
-      ctx.arc(t[i].x, t[i].y, r * (0.35 + 0.55 * k), 0, TAU);
-      ctx.fill();
+      ctx.moveTo(c.x, c.y);
+      for (let i = 0; i < upto; i++) ctx.lineTo(t[i].x, t[i].y);
+      ctx.stroke();
     }
     ctx.restore();
+
+    if (!harmless && !c.me) {
+      // A bright hot core line so tails that can knock you out read at a glance
+      ctx.save();
+      ctx.strokeStyle = `hsla(${c.hue}, 100%, 92%, 0.75)`;
+      ctx.lineWidth = Math.max(1.5, hw * 0.35);
+      ctx.lineCap = 'round';
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -this.time * 60;
+      ctx.beginPath();
+      ctx.moveTo(t[0].x, t[0].y);
+      for (const p of t) ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   /** Mass eases toward the real value so growth swells instead of jumping. */

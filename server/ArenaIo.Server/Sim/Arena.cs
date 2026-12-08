@@ -140,9 +140,15 @@ public sealed class Arena
         }
 
         Remaining -= dt;
-        foreach (var c in _crafts.Values) Move(c, dt);
+        foreach (var c in _crafts.Values)
+        {
+            Move(c, dt);
+            if (c.Alive) c.UpdateTail();
+        }
         EatPellets();
         Collide();
+        Pull(dt);
+        TailHits();
         foreach (var c in _crafts.Values)
         {
             if (!c.Alive) continue;
@@ -172,6 +178,7 @@ public sealed class Arena
                 c.Vx = c.Vy = 0;
                 c.DashTime = c.DashCooldown = 0;
                 c.Shield = Rules.SpawnShield;
+                c.Tail.Clear();
                 Spawn(c);
             }
             return;
@@ -208,7 +215,7 @@ public sealed class Arena
             var r = c.Radius;
             foreach (var p in _pellets.Values)
             {
-                var reach = r + p.Radius * 0.5;
+                var reach = r + p.Radius * 0.5 + Rules.Magnet(c.Mass);
                 var dx = p.X - c.X;
                 if (dx > reach || dx < -reach) continue;
                 var dy = p.Y - c.Y;
@@ -317,7 +324,9 @@ public sealed class Arena
         killer.Kos++;
         killer.Mass += victim.Mass * Rules.KillerShare;
         killer.PeakMass = Math.Max(killer.PeakMass, killer.Mass);
-        Scatter(victim.X, victim.Y, victim.Radius, victim.Mass * Rules.SpillShare, victim.Hue);
+        if (victim.Tail.Count >= 4) ScatterAlong(victim.Tail, victim.Mass * Rules.SpillShare, victim.Hue);
+        else Scatter(victim.X, victim.Y, victim.Radius, victim.Mass * Rules.SpillShare, victim.Hue);
+        victim.Tail.Clear();
         _events.Add(new GameEvent(EventKind.Knockout, killer.Id, victim.Id, victim.X, victim.Y, victim.Mass));
         victim.RespawnIn = Rules.RespawnDelay;
         victim.Mass = Rules.StartMass;
@@ -337,6 +346,125 @@ public sealed class Arena
             var (px, py) = ClampToArena(x + Math.Cos(a) * dist, y + Math.Sin(a) * dist, 20);
             AddPellet(px, py, PelletKind.Shard, each, hue);
         }
+    }
+
+    /// <summary>Big crafts tug at nearby crafts they could swallow, so being big helps you hunt.</summary>
+    private void Pull(double dt)
+    {
+        foreach (var big in _crafts.Values)
+        {
+            if (!big.Alive) continue;
+            foreach (var small in _crafts.Values)
+            {
+                if (small == big || !small.Alive || small.Shield > 0 || small.Surging) continue;
+                if (!Rules.Outweighs(big.Mass, false, small.Mass)) continue;
+                var dx = big.X - small.X;
+                var dy = big.Y - small.Y;
+                var d = Math.Sqrt(dx * dx + dy * dy);
+                var gap = d - big.Radius - small.Radius;
+                if (gap >= Rules.PullRange || d < 1e-6) continue;
+                var k = Rules.PullAccel * (1 - Math.Max(0, gap) / Rules.PullRange) * dt;
+                small.Vx += dx / d * k;
+                small.Vy += dy / d * k;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Touching another craft's tail knocks you out, unless you are big enough to eat its owner (you
+    /// plough through and shorten it) or you surge through it (you cut it and the owner drops shards).
+    /// </summary>
+    private void TailHits()
+    {
+        foreach (var hitter in _crafts.Values)
+        {
+            if (!hitter.Alive || hitter.Shield > 0) continue;
+            foreach (var owner in _crafts.Values)
+            {
+                if (owner == hitter || !owner.Alive || owner.Shield > 0 || owner.Tail.Count < 2) continue;
+                var hw = Rules.TailHalfWidth(owner.Mass);
+                var reach = hitter.Radius + hw;
+                // Cheap reject: the whole tail lies within its length of the owner's head.
+                var far = Rules.TailLength(owner.Mass) + reach + owner.Radius;
+                if (Math.Abs(hitter.X - owner.X) > far || Math.Abs(hitter.Y - owner.Y) > far) continue;
+
+                var index = FirstTailHit(owner, hitter.X, hitter.Y, reach);
+                if (index < 0) continue;
+                if (hitter.Surging)
+                {
+                    CutTail(owner, index, hitter);
+                }
+                else if (hitter.Mass >= owner.Mass * Rules.TailPlowRatio)
+                {
+                    // Ploughing through only shortens the tail; it costs the owner no mass.
+                    owner.Tail.RemoveRange(index + 1, owner.Tail.Count - index - 1);
+                }
+                else
+                {
+                    Knockout(owner, hitter);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>Index of the first tail segment (from the head end) within reach of a point, or -1.
+    /// The stretch still under the owner's own body doesn't count.</summary>
+    public static int FirstTailHit(Craft owner, double x, double y, double reach)
+    {
+        var tail = owner.Tail;
+        var bodySq = owner.Radius * owner.Radius;
+        for (var i = 0; i < tail.Count - 1; i++)
+        {
+            var (ax, ay) = tail[i];
+            var (bx, by) = tail[i + 1];
+            if (Sq(bx - owner.X) + Sq(by - owner.Y) < bodySq) continue;
+            if (SegmentDistSq(x, y, ax, ay, bx, by) < reach * reach) return i;
+        }
+        return -1;
+    }
+
+    private void CutTail(Craft owner, int index, Craft cutter)
+    {
+        // The surge carries on through (it may cut more than one tail), and the hit segment goes
+        // with the cut, so the cutter isn't caught on the stub.
+        if (owner.RamImmunity > 0) return; // just cut: give the tail a moment before it can be cut again
+        owner.RamImmunity = Rules.RamImmunity;
+        var cutFrom = Math.Max(1, index);
+        var lostPoints = owner.Tail.GetRange(cutFrom, owner.Tail.Count - cutFrom);
+        var loss = Math.Min(owner.Mass * Rules.TailCutLoss, owner.Mass - Rules.MinMass);
+        var (cx, cy) = owner.Tail[index];
+        owner.Tail.RemoveRange(cutFrom, owner.Tail.Count - cutFrom);
+        if (loss >= 1)
+        {
+            owner.Mass -= loss;
+            if (lostPoints.Count >= 2) ScatterAlong(lostPoints, loss, owner.Hue);
+            else Scatter(cx, cy, 10, loss, owner.Hue);
+        }
+        _events.Add(new GameEvent(EventKind.TailCut, cutter.Id, owner.Id, cx, cy, loss));
+    }
+
+    private void ScatterAlong(List<(double X, double Y)> points, double mass, int hue)
+    {
+        var count = Math.Clamp((int)(mass / 2), 3, Math.Max(3, Math.Min(Rules.MaxSpillShards * 2, points.Count)));
+        var each = mass / count;
+        for (var k = 0; k < count; k++)
+        {
+            var (px, py) = points[(int)((k + 0.5) * points.Count / count)];
+            var (x, y) = ClampToArena(px + (_rng.NextDouble() - 0.5) * 24, py + (_rng.NextDouble() - 0.5) * 24, 20);
+            AddPellet(x, y, PelletKind.Shard, each, hue);
+        }
+    }
+
+    private static double Sq(double v) => v * v;
+
+    private static double SegmentDistSq(double px, double py, double ax, double ay, double bx, double by)
+    {
+        var vx = bx - ax;
+        var vy = by - ay;
+        var len = vx * vx + vy * vy;
+        var t = len > 0 ? Math.Clamp(((px - ax) * vx + (py - ay) * vy) / len, 0, 1) : 0;
+        return Sq(px - ax - vx * t) + Sq(py - ay - vy * t);
     }
 
     private void Refill()

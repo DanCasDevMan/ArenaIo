@@ -32,6 +32,50 @@ public sealed class Craft(int id, string name, int hue, bool isBot)
 
     public double Radius => Rules.Radius(Mass);
 
+    /// <summary>Comet tail, newest point first. Built from where the head has been.</summary>
+    public List<(double X, double Y)> Tail { get; } = new();
+
+    /// <summary>Extend the tail to the head's new position and trim it to the length its mass allows.</summary>
+    public void UpdateTail()
+    {
+        if (Tail.Count == 0)
+        {
+            Tail.Add((X, Y));
+            return;
+        }
+        var (hx, hy) = Tail[0];
+        var dx = X - hx;
+        var dy = Y - hy;
+        var d = Math.Sqrt(dx * dx + dy * dy);
+        if (d > 400)
+        {
+            // Teleported (respawn): start over.
+            Tail.Clear();
+            Tail.Add((X, Y));
+            return;
+        }
+        var steps = (int)(d / Rules.TailSpacing);
+        for (var k = 1; k <= steps; k++)
+        {
+            var t = k * Rules.TailSpacing / d;
+            Tail.Insert(0, (hx + dx * t, hy + dy * t));
+        }
+
+        var max = Rules.TailLength(Mass);
+        var length = 0.0;
+        for (var i = 1; i < Tail.Count; i++)
+        {
+            length += Math.Sqrt(Sq(Tail[i].X - Tail[i - 1].X) + Sq(Tail[i].Y - Tail[i - 1].Y));
+            if (length > max || i >= Rules.MaxTailPoints)
+            {
+                Tail.RemoveRange(i, Tail.Count - i);
+                break;
+            }
+        }
+    }
+
+    private static double Sq(double v) => v * v;
+
     public void ResetForRound()
     {
         Mass = Rules.StartMass;
@@ -41,6 +85,7 @@ public sealed class Craft(int id, string name, int hue, bool isBot)
         DashTime = DashCooldown = RamImmunity = 0;
         RespawnIn = 0;
         Shield = Rules.SpawnShield;
+        Tail.Clear();
     }
 }
 
@@ -65,6 +110,7 @@ public enum EventKind
     Knockout,
     Ram,
     Core,
+    TailCut,
 }
 
 /// <summary>Something worth a flash on screen: the client turns these into particles and kill-feed lines.</summary>

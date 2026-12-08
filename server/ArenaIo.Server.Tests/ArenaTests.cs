@@ -238,6 +238,152 @@ public class ArenaTests
     }
 }
 
+public class CometTailTests
+{
+    private const double Dt = Rules.TickDt;
+
+    private static Arena EmptyArena()
+    {
+        var arena = new Arena(new Random(11), withBots: false);
+        arena.ClearPellets();
+        return arena;
+    }
+
+    private static Craft Place(Arena arena, string name, double x, double y, double mass)
+    {
+        var c = arena.AddCraft(name);
+        c.X = x;
+        c.Y = y;
+        c.Mass = mass;
+        c.Shield = 0;
+        return c;
+    }
+
+    /// <summary>Lays a straight tail behind a craft heading +x, as if it had flown there.</summary>
+    private static void LayTail(Craft c, double length)
+    {
+        c.Tail.Clear();
+        for (var d = 0.0; d <= length; d += Rules.TailSpacing) c.Tail.Add((c.X - d, c.Y));
+    }
+
+    [Fact]
+    public void Tail_follows_the_head_and_is_capped_by_mass()
+    {
+        var c = new Craft(1, "A", 0, false) { Mass = 10 };
+        for (var k = 0; k < 200; k++)
+        {
+            c.X += 15;
+            c.UpdateTail();
+        }
+
+        var length = 0.0;
+        for (var i = 1; i < c.Tail.Count; i++) length += Math.Abs(c.Tail[i].X - c.Tail[i - 1].X);
+        Assert.InRange(length, Rules.TailLength(10) - Rules.TailSpacing, Rules.TailLength(10));
+        Assert.True(c.Tail[0].X > c.Tail[^1].X, "newest point first");
+
+        c.Mass = 200;
+        for (var k = 0; k < 200; k++)
+        {
+            c.X += 15;
+            c.UpdateTail();
+        }
+        Assert.True(c.Tail.Count > 20, "bigger crafts grow longer tails");
+    }
+
+    [Fact]
+    public void Touching_a_tail_knocks_you_out_and_credits_its_owner()
+    {
+        var arena = EmptyArena();
+        var owner = Place(arena, "Owner", 0, 0, 40);
+        LayTail(owner, 300);
+        var victim = Place(arena, "Victim", -200, 15, 40); // same size, brushing the tail
+
+        arena.Tick(Dt);
+
+        Assert.False(victim.Alive);
+        Assert.Equal(1, owner.Kos);
+        Assert.Contains(arena.Events, e => e.Kind == EventKind.Knockout && e.A == owner.Id && e.B == victim.Id);
+    }
+
+    [Fact]
+    public void A_surge_cuts_a_tail_instead()
+    {
+        var arena = EmptyArena();
+        var owner = Place(arena, "Owner", 0, 0, 40);
+        LayTail(owner, 300);
+        var cutter = Place(arena, "Cutter", -200, 60, 20);
+
+        arena.QueueInput(cutter.Id, new InputCmd(1, -Math.PI / 2, 1, Dash: true, Dt)); // surge up into the tail
+        arena.Tick(Dt);
+
+        Assert.True(cutter.Alive);
+        Assert.True(owner.Alive);
+        Assert.True(owner.Tail[^1].X > -200, "the tail behind the cut is gone");
+        Assert.Equal(40 * (1 - Rules.TailCutLoss), owner.Mass, 3);
+        Assert.Contains(arena.Events, e => e.Kind == EventKind.TailCut && e.A == cutter.Id && e.B == owner.Id);
+    }
+
+    [Fact]
+    public void Crafts_big_enough_to_eat_the_owner_plough_through_its_tail()
+    {
+        var arena = EmptyArena();
+        var prey = Place(arena, "Prey", 0, 0, 20);
+        LayTail(prey, 250);
+        var hunter = Place(arena, "Hunter", -180, 0, 60);
+
+        arena.Tick(Dt);
+
+        Assert.True(hunter.Alive);
+        Assert.True(prey.Tail[^1].X > -180 + hunter.Radius, "the tail behind the hunter is gone");
+        Assert.Equal(20, prey.Mass, 6); // ploughing shortens the tail but takes no mass
+    }
+
+    [Fact]
+    public void Your_own_tail_is_harmless_and_shielded_owners_tails_are_too()
+    {
+        var arena = EmptyArena();
+        var a = Place(arena, "A", 0, 0, 40);
+        LayTail(a, 300);
+        arena.Tick(Dt);
+        Assert.True(a.Alive);
+
+        var fresh = Place(arena, "Fresh", 600, 0, 40);
+        LayTail(fresh, 300);
+        fresh.Shield = 1;
+        var passer = Place(arena, "Passer", 450, 10, 40);
+        arena.Tick(Dt);
+        Assert.True(passer.Alive);
+    }
+
+    [Fact]
+    public void Big_crafts_pull_smaller_ones_in()
+    {
+        var arena = EmptyArena();
+        var big = Place(arena, "Big", 0, 0, 200);
+        var small = Place(arena, "Small", big.Radius + Rules.Radius(10) + 40, 0, 10);
+
+        arena.Tick(Dt);
+
+        Assert.True(small.Vx < 0, "small craft drifts toward the big one");
+        Assert.Equal(0, big.Vx, 6);
+    }
+
+    [Fact]
+    public void A_knocked_out_craft_spills_its_tail_as_shards()
+    {
+        var arena = EmptyArena();
+        var big = Place(arena, "Big", 0, 0, 100);
+        var small = Place(arena, "Small", 10, 0, 20);
+        LayTail(small, 200);
+
+        arena.Tick(Dt);
+
+        Assert.False(small.Alive);
+        Assert.Empty(small.Tail);
+        Assert.Contains(arena.Pellets, p => p.Kind == PelletKind.Shard && p.X < -100);
+    }
+}
+
 public class TodaysBestTests
 {
     [Fact]
